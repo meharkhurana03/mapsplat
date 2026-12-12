@@ -147,3 +147,69 @@ def test_train_step_matches_reference(mapsplat, ref_train, device):
             bad.append((n, rel))
     assert not bad, f"gradients diverge (max |diff| / max |g_ref|): {bad[:10]}"
     model.zero_grad(set_to_none=True)
+
+
+def test_train_step_options(mapsplat, ref_train, device):
+    """
+    The two switches of the training step that deviate from the paper run:
+    - freeze_params_with_zero_lr: same loss and same gradients of the trained parameters,
+    - exact_target_cameras: a slightly different loss (the paper run used bfloat16 camera matrices).
+    """
+    from omegaconf import open_dict
+
+    from mapanything.train import losses
+    from mapanything.train.render_loss import render_loss_of_one_batch_multi_view
+    from mapanything.utils.train_tools import get_parameter_groups
+
+    model, _, cfg = mapsplat
+    criterion = eval(cfg.loss.train_criterion, vars(losses)).to(device)
+    requires_grad = {n: p.requires_grad for n, p in model.named_parameters()}
+
+    def step(args):
+        model.train()
+        model.zero_grad(set_to_none=True)
+        result = render_loss_of_one_batch_multi_view(
+            to_device(ref_train["batch"], device),
+            model,
+            criterion,
+            device,
+            use_amp=bool(args.train_params.amp),
+            amp_dtype=args.train_params.amp_dtype,
+            args=args,
+        )
+        loss, _ = result["loss"]
+        (loss * (2 / len(ref_train["batch"]))).backward()
+        grads = {
+            n: p.grad.detach().float().cpu()
+            for n, p in model.named_parameters()
+            if p.grad is not None and n.startswith(TRAINABLE_PREFIXES)
+        }
+        return float(loss), grads
+
+    try:
+        get_parameter_groups(
+            model,
+            cfg.train_params.lr,
+            cfg.train_params.weight_decay,
+            submodule_configs=cfg.train_params.submodule_configs,
+            freeze_params_with_zero_lr=True,
+        )
+        frozen = [n for n, p in model.named_parameters() if not p.requires_grad]
+        assert any(n.startswith("info_sharing") for n in frozen)
+        loss, grads = step(cfg)
+        assert loss == pytest.approx(ref_train["train_loss"], rel=1e-6, abs=1e-9)
+        assert sorted(grads) == sorted(ref_train["grads"])
+        for n, g_ref in ref_train["grads"].items():
+            scale = float(g_ref.abs().max()) + 1e-12
+            assert max_abs_diff(grads[n], g_ref) / scale <= 1e-3, n
+
+        exact = cfg.copy()
+        with open_dict(exact):
+            exact.train_params.exact_target_cameras = True
+        loss_exact, _ = step(exact)
+        assert loss_exact != pytest.approx(ref_train["train_loss"], rel=1e-4)
+        assert loss_exact == pytest.approx(ref_train["train_loss"], rel=0.2)
+    finally:
+        for n, p in model.named_parameters():
+            p.requires_grad_(requires_grad[n])
+        model.zero_grad(set_to_none=True)

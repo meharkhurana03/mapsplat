@@ -115,3 +115,62 @@ def test_parameter_group_gradient_norms():
     assert norms["grad_norm_post/head"] == pytest.approx(0.6, rel=1e-4)
     assert norms["grad_norm_pre/default"] == pytest.approx(4.0, rel=1e-4)
     assert math.isclose(norms["grad_norm_post/default"], 0.8, rel_tol=1e-4)
+
+
+def test_zero_lr_default_group_can_be_frozen():
+    from mapanything.utils.train_tools import get_parameter_groups
+
+    def groups(freeze):
+        model = torch.nn.ModuleDict(
+            {"head": torch.nn.Linear(3, 2), "backbone": torch.nn.Linear(3, 3)}
+        )
+        param_groups, name_to_idx, _ = get_parameter_groups(
+            model,
+            lr=0,
+            weight_decay=0.05,
+            submodule_configs={"head": {"lr": 1e-3}},
+            freeze_params_with_zero_lr=freeze,
+        )
+        return model, param_groups, name_to_idx
+
+    model, param_groups, name_to_idx = groups(freeze=False)
+    assert all(p.requires_grad for p in model.parameters())
+    assert "default" in name_to_idx and len(param_groups) == 4
+    model, param_groups, name_to_idx = groups(freeze=True)
+    assert all(p.requires_grad for p in model["head"].parameters())
+    assert not any(p.requires_grad for p in model["backbone"].parameters())
+    assert list(name_to_idx) == ["head"] and len(param_groups) == 2
+
+
+def test_sim3_alignment_uses_wxyz_quaternions():
+    "Covariances of aligned Gaussians must be s^2 R Sigma R^T (quaternions are (w, x, y, z))."
+    import numpy as np
+
+    from mapanything.utils.gaussian_alignment import apply_sim3_to_gaussians
+    from mapanything.utils.gaussian_inference import gaussian_covariances
+
+    g = torch.Generator().manual_seed(0)
+    gaussians = {
+        "means": torch.randn(20, 3, generator=g),
+        "quats": torch.nn.functional.normalize(torch.randn(20, 4, generator=g), dim=-1),
+        "scales": 0.05 + torch.rand(20, 3, generator=g),
+    }
+    angle = 0.7
+    R = torch.tensor(
+        [
+            [math.cos(angle), -math.sin(angle), 0.0],
+            [math.sin(angle), math.cos(angle), 0.0],
+            [0.0, 0.0, 1.0],
+        ]
+    )
+    s, t = 1.7, torch.tensor([0.3, -1.0, 2.0])
+    means, quats, scales = apply_sim3_to_gaussians(
+        gaussians["means"], gaussians["quats"], gaussians["scales"], s, R, t
+    )
+    torch.testing.assert_close(
+        means, s * gaussians["means"] @ R.T + t, atol=1e-5, rtol=0
+    )
+    cov = gaussian_covariances(gaussians)
+    cov_aligned = gaussian_covariances({"quats": quats, "scales": scales})
+    expected = s**2 * np.einsum("ij,njk,lk->nil", R.numpy(), cov, R.numpy())
+    np.testing.assert_allclose(cov_aligned, expected, rtol=1e-4, atol=1e-6)

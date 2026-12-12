@@ -159,6 +159,9 @@ def train(args):
             args.train_params.weight_decay,
             submodule_configs=args.train_params.submodule_configs,
             warn_not_in_submodule=args.train_params.warn_not_in_submodule,
+            freeze_params_with_zero_lr=args.train_params.get(
+                "freeze_params_with_zero_lr", False
+            ),
         )
     )
     optimizer = torch.optim.AdamW(

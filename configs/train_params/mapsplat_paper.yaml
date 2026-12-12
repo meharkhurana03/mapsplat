@@ -52,6 +52,13 @@ submodule_configs:
 epochs: 30
 lr: 0
 min_lr: 0
+# false (as in the paper run): the parameters of the default group (lr 0) stay in the optimizer and
+# gradients are computed for them, although they are never updated. true: they are frozen, which
+# gives the same updates of the trained parameters up to the gradient clipping norm (the unused
+# gradients are below 0.05% of its square) and makes a training step about 30% faster. With true,
+# model.info_sharing.module_args.gradient_checkpointing and model.encoder.gradient_checkpointing
+# can be set to false.
+freeze_params_with_zero_lr: false
 warmup_epochs: 3
 keep_freq: 2
 eval_freq: 1
@@ -75,3 +82,6 @@ gaussian_alignment_mode: as_is
 gaussian_scale_clamp_max: 0.3
 # Absolute Gaussian scale = predicted relative scale * predicted depth along the ray
 depth_scale: true
+# false (as in the paper run): the target camera matrices are computed under autocast in bfloat16,
+# which displaces the target cameras by about 1 cm on average. true: computed in float64.
+exact_target_cameras: false

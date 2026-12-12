@@ -2,6 +2,8 @@
 #
 # This source code is licensed under the Apache License, Version 2.0
 # found in the LICENSE file in the root directory of this source tree.
+#
+# Modified by the MapSplat authors: freeze_params_with_zero_lr in get_parameter_groups.
 
 """
 Utility functions for training deep learning models, particularly focused on distributed training,
@@ -764,6 +766,7 @@ def get_parameter_groups(
     skip_list=[],
     submodule_configs=None,
     warn_not_in_submodule=False,
+    freeze_params_with_zero_lr=False,
 ):
     """
     Get parameter groups for optimizer with customized learning rates and weight decay.
@@ -783,6 +786,9 @@ def get_parameter_groups(
                                            with 'lr' and 'weight_decay' keys
         warn_not_in_submodule (bool, optional): Whether to warn if a parameter does not
                                                belong to any submodule. Defaults to False.
+        freeze_params_with_zero_lr (bool, optional): Also freeze the parameters outside of
+            submodule_configs if the default lr is 0. By default they stay in the optimizer with
+            lr 0: they are never updated, but gradients are computed for them. Defaults to False.
 
     Returns:
         tuple: A tuple containing:
@@ -823,6 +829,10 @@ def get_parameter_groups(
         else:
             this_weight_decay = weight_decay
             this_lr = lr
+            # MapSplat: optionally freeze the default group if its lr is 0 (no backward pass through it)
+            if freeze_params_with_zero_lr and this_lr == 0:
+                param.requires_grad = False
+                continue
             if warn_not_in_submodule and submodule_configs is not None:
                 print(
                     f"Warning: Parameter {name} does not belong to any submodule in {submodule_configs.keys()}."

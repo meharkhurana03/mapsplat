@@ -117,6 +117,10 @@ def render_loss_of_one_batch_multi_view(
         gaussian_scale_clamp_max: upper clamp of the Gaussian scales after alignment (0.3)
         depth_scale:         absolute scale = predicted relative scale * depth along ray (True)
         ignore_colors:       render without colours (True)
+        exact_target_cameras: compute the target camera matrices in float64 (False). The released
+            model was trained with False: the matrices were computed inside the autocast region,
+            i.e. in bfloat16 (8 significant bits), which displaces the target cameras by about
+            1 cm on average (more for scenes far from the world origin).
 
     Args:
         batch: List of collated view dicts (all views of the multi-view sets).
@@ -144,6 +148,7 @@ def render_loss_of_one_batch_multi_view(
     alignment_mode = get("gaussian_alignment_mode", "as_is")
     scale_clamp_max = get("gaussian_scale_clamp_max", 0.3)
     depth_scale = get("depth_scale", True)
+    exact_target_cameras = get("exact_target_cameras", False)
 
     norm_type = batch[0]["data_norm_type"][0]
     if norm_type not in IMAGE_NORMALIZATION_DICT:
@@ -210,6 +215,11 @@ def render_loss_of_one_batch_multi_view(
                 ignore_colors=ignore_colors,
                 gaussian_stride=gaussian_stride,
                 depth_scale=depth_scale,
+                scale_clamp_max=(
+                    scale_clamp_max
+                    if scale_clamp_max is not None and scale_clamp_max > 0
+                    else float("inf")
+                ),
             )
             means, quats, scales = align_gaussians_for_training(
                 means,
@@ -227,12 +237,17 @@ def render_loss_of_one_batch_multi_view(
 
             viewmats, Ks, gt_depths = [], [], []
             for t in range(num_targets):
-                w2target = torch.linalg.inv(target_batch[t]["camera_pose"][b])
-                viewmats.append(
-                    (w2target @ torch.linalg.inv(w2first))
-                    .to(device, non_blocking=True)
-                    .float()
-                )
+                target_pose = target_batch[t]["camera_pose"][b]
+                if exact_target_cameras:
+                    # float64 is not affected by autocast or TF32
+                    first_pose = reference_batch[0]["camera_pose"][b]
+                    viewmat = (
+                        torch.linalg.inv(target_pose.double()) @ first_pose.double()
+                    )
+                else:
+                    # As for the released model: this product runs under autocast (bfloat16)
+                    viewmat = torch.linalg.inv(target_pose) @ torch.linalg.inv(w2first)
+                viewmats.append(viewmat.to(device, non_blocking=True).float())
                 Ks.append(target_batch[t]["camera_intrinsics"].float()[b])
                 gt_depths.append(target_batch[t]["depth_along_ray"][b])
             Ks = torch.stack(Ks)
