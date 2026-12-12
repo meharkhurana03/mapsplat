@@ -23,11 +23,13 @@ conda create -n mapsplat python=3.12 -y && conda activate mapsplat
 # otherwise replaces torch by the latest release.
 pip install torch==2.6.0 torchvision==0.21.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cu124
 pip install -e ".[mapsplat]"
+# Only if the system compiler is older than GCC 9 (gsplat then fails to build on first use):
+conda install -c conda-forge gxx=11.4.0 -y
 ```
 
 The results of the paper were produced with torch 2.6.0 (CUDA 12.4) and gsplat 1.5.3. gsplat
-compiles its CUDA kernels on first use, which needs the CUDA toolkit (`nvcc`) and takes a few
-minutes. The compiled kernels are cached per Python and CUDA version, not per GPU model: on a
+compiles its CUDA kernels on first use, which needs the CUDA toolkit (`nvcc`) and a C++17 compiler
+(tested with GCC 11.4) and takes a few minutes. The compiled kernels are cached per Python and CUDA version, not per GPU model: on a
 cluster with different GPU models and a shared home directory, set `TORCH_EXTENSIONS_DIR` to a
 different directory per GPU model, otherwise the kernels are recompiled whenever the model changes.
 
