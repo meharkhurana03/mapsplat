@@ -1,0 +1,20 @@
+MapSplat
+Copyright (c) MapSplat authors.
+
+This repository is a fork of MapAnything (https://github.com/facebookresearch/map-anything),
+Copyright (c) Meta Platforms, Inc. and affiliates, licensed under the Apache License, Version 2.0.
+It starts from MapAnything commit b9e220c (version 1.1.4); the commits after it add MapSplat.
+
+Files of MapAnything that were modified carry a notice below their license header:
+  mapanything/models/__init__.py
+  mapanything/models/mapanything/model.py
+  mapanything/datasets/__init__.py
+  mapanything/datasets/base/base_dataset.py
+  mapanything/train/losses.py
+  mapanything/train/training.py
+  mapanything/utils/train_tools.py
+  pyproject.toml, .gitignore
+All other files with the header "Copyright (c) MapSplat authors" are new.
+
+The MapSplat model weights are derived from the MapAnything weights facebook/map-anything
+(CC BY-NC 4.0) and are released under CC BY-NC 4.0. They are not covered by the code license.
