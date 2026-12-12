@@ -37,6 +37,8 @@ colmap = [
 ]
 gradio = ["gradio==5.47.2", "spaces"]
 radio = ["timm"]
+# MapSplat: Gaussian rasterization (gsplat compiles its CUDA kernels on first use) and demo utilities
+mapsplat = ["gsplat==1.5.3", "imageio", "imageio-ffmpeg", "viser"]
 # External models for benchmarking
 anycalib = ["anycalib @ git+https://github.com/javrtg/AnyCalib.git@main#egg=anycalib"]
 dust3r = [
@@ -63,6 +65,7 @@ all = [
     "mapanything[dev]",
     "mapanything[dust3r]",
     "mapanything[gradio]",
+    "mapanything[mapsplat]",
     "mapanything[mast3r]",
     "mapanything[must3r]",
     "mapanything[pi3]",
