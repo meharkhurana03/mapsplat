@@ -18,7 +18,6 @@ during training, so they are passed to gsplat unchanged. Camera poses and the ut
 """
 
 import torch
-from gsplat.rendering import rasterization
 
 
 def unnormalize_images(images, norm_mean, norm_std):
@@ -49,6 +48,13 @@ def render_gaussians(
         (render_colors (T, H, W, 4) with RGB in [..., :3] and z-depth in [..., 3],
          render_alphas (T, H, W, 1), meta) as returned by gsplat.
     """
+    try:
+        from gsplat.rendering import rasterization
+    except ImportError as e:
+        raise ImportError(
+            'Rendering Gaussians requires gsplat: pip install -e ".[mapsplat]"'
+        ) from e
+
     if viewmats.ndim == 2:
         viewmats = viewmats[None]
     if Ks.ndim == 2:

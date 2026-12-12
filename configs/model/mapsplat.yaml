@@ -7,7 +7,7 @@ defaults:
   - task: images_only
 
 # String for model factory
-model_str: "mapanything"
+model_str: "mapsplat"
 # Model config
 model_config:
   name: "mapsplat"

@@ -10,12 +10,7 @@ Unit tests of Gaussian assembly (CPU) and of the rendered depth (GPU, synthetic 
 import pytest
 import torch
 
-pytest.importorskip("gsplat")
-
-from mapanything.utils.gaussian_render import (
-    merge_view_gaussians,
-    render_gaussians,
-)
+from mapanything.utils.gaussian_render import merge_view_gaussians, render_gaussians
 
 
 def fake_preds(num_views=2, B=2, H=4, W=6, depth=5.0, scale=1e-2):
@@ -87,6 +82,7 @@ def test_rendered_depth_is_alpha_composited_and_not_normalized(device):
     z = 4 with opacity 0.5, the centre pixel gets 2 * 0.5 + 4 * 0.5 * 0.5 = 2 and alpha 0.75;
     for the front one alone, depth = opacity * z.
     """
+    pytest.importorskip("gsplat")
     K = torch.tensor([[50.0, 0, 32], [0, 50.0, 32], [0, 0, 1]])
     viewmat = torch.eye(4)
     quats = torch.tensor([[1.0, 0, 0, 0]] * 2)
@@ -119,6 +115,7 @@ def test_rendered_depth_is_alpha_composited_and_not_normalized(device):
 
 @pytest.mark.gpu
 def test_pixels_without_gaussians_have_zero_depth_and_alpha(device):
+    pytest.importorskip("gsplat")
     K = torch.tensor([[50.0, 0, 32], [0, 50.0, 32], [0, 0, 1]])
     colors, alphas, _ = render_gaussians(
         torch.tensor([[0.0, 0, 2.0]]),

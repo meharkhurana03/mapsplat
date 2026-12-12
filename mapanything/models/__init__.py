@@ -2,6 +2,8 @@
 #
 # This source code is licensed under the Apache License, Version 2.0
 # found in the LICENSE file in the root directory of this source tree.
+#
+# Modified by the MapSplat authors: MapSplat model class.
 
 """
 Model Factory for MapAnything
@@ -24,6 +26,7 @@ from mapanything.models.mapanything import (
     MapAnythingAblations,
     ModularDUSt3R,
 )
+from mapanything.models.mapsplat import MapSplat
 
 # Suppress DINOv2 warnings
 logging.getLogger("dinov2").setLevel(logging.WARNING)
@@ -145,6 +148,10 @@ MODEL_CONFIGS = {
     # Core models
     "mapanything": {
         "class": MapAnything,
+    },
+    # MapSplat: MapAnything with a Gaussian prediction head
+    "mapsplat": {
+        "class": MapSplat,
     },
     "mapanything_ablations": {
         "class": MapAnythingAblations,
