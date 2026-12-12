@@ -183,6 +183,12 @@ def benchmark(args: DictConfig):
                     views, num_input, H, W, norm.mean.to(device), norm.std.to(device)
                 )
             except torch.cuda.OutOfMemoryError as e:
+                if not args.get("skip_batches_on_out_of_memory", False):
+                    raise RuntimeError(
+                        f"batch {batch_idx}: out of GPU memory while rendering. Free the GPU or lower "
+                        "batch_size. With skip_batches_on_out_of_memory=true such batches are skipped, "
+                        "and the reported averages then cover fewer sets."
+                    ) from e
                 print(
                     f"[r{rank}] batch {batch_idx}: skipped, out of GPU memory while rendering ({str(e)[:80]})"
                 )

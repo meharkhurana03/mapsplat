@@ -32,6 +32,9 @@ batch_size: 1
 num_input_views: 4
 # Evaluate only the first N batches of each dataset (null = all)
 max_batches: null
+# false: stop if a batch runs out of GPU memory. true: skip such batches; the reported averages then
+# cover fewer sets than the dataset config states.
+skip_batches_on_out_of_memory: false
 
 # How Gaussians are obtained from the model:
 #   mapsplat - the Gaussian head of MapSplat (model=mapsplat)
