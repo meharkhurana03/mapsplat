@@ -21,13 +21,15 @@ MapSplat. Everything in MapAnything works as before; its documentation is in
 conda create -n mapsplat python=3.12 -y && conda activate mapsplat
 # Install torchaudio together with torch: a dependency requires it without a version, and pip
 # otherwise replaces torch by the latest release.
-pip install torch==2.6.0 torchvision==0.21.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cu124
+pip install torch==2.6.0 torchvision==0.21.0 torchaudio==2.6.0 xformers==0.0.29.post3 --index-url https://download.pytorch.org/whl/cu124
 pip install -e ".[mapsplat]"
 # Only if the system compiler is older than GCC 9 (gsplat then fails to build on first use):
 conda install -c conda-forge gxx=11.4.0 -y
 ```
 
-The results of the paper were produced with torch 2.6.0 (CUDA 12.4) and gsplat 1.5.3. gsplat
+The results of the paper were produced with torch 2.6.0 (CUDA 12.4), xformers 0.0.29.post3 and
+gsplat 1.5.3. xformers is optional: the DINOv2 encoder uses its attention implementation when it is
+installed, and without it the benchmark metrics differ by up to 0.005. gsplat
 compiles its CUDA kernels on first use, which needs the CUDA toolkit (`nvcc`) and a C++17 compiler
 (tested with GCC 11.4) and takes a few minutes. The compiled kernels are cached per Python and CUDA version, not per GPU model: on a
 cluster with different GPU models and a shared home directory, set `TORCH_EXTENSIONS_DIR` to a
@@ -90,9 +92,9 @@ Depth rendered at the held-out novel views after median scale alignment, abs_rel
 | MapSplat | 0.091 / 65.2 | 0.108 / 45.6 | 0.131 / 27.6 | 0.509 / 9.9 | 0.097 / 38.3 | 0.493 / 12.1 | 0.106 / 43.7 | 0.370 / 22.5 |
 
 These are the numbers of the paper, produced on RTX 6000 Ada GPUs. This repository reproduces them
-there. On a different GPU model the metrics differ slightly (on RTX A6000: at most 0.004 in any
-metric, i.e. 0.4 percentage points of inlier@1.03 or coverage), because the forward pass runs in
-bfloat16 and inlier@1.03 is a tight threshold.
+there. On a different GPU model, or without xformers, the metrics differ slightly (on RTX A6000: at
+most 0.004 in any metric, i.e. 0.4 percentage points of inlier@1.03 or coverage), because the
+forward pass runs in bfloat16 and inlier@1.03 is a tight threshold.
 
 * TartanAirV2-WB is evaluated on four test scenes (DesertGasStation, PolarSciFi, Sewerage,
   Supermarket). Point `MAPSPLAT_TAV2_METADATA_DIR` at a metadata directory whose
