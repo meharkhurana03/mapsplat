@@ -2,6 +2,8 @@
 #
 # This source code is licensed under the Apache License, Version 2.0
 # found in the LICENSE file in the root directory of this source tree.
+#
+# Modified by the MapSplat authors: Gaussian prediction head ("+gauss" scene representation).
 
 """
 MapAnything model class defined using UniCeption modules.
@@ -14,6 +16,13 @@ import torch
 import torch.nn as nn
 from huggingface_hub import PyTorchModelHubMixin
 
+from mapanything.models.mapanything.gaussian_head import (
+    GAUSSIAN_OPACITY_DIM,
+    GAUSSIAN_QUATERNION_DIM,
+    GAUSSIAN_SCALE_DIM,
+    GaussianDPTRegressionProcessor,
+    RayDirectionsPlusDepthPlusGaussiansWithConfidenceAndMaskAdaptor,
+)
 from mapanything.utils.device import (
     empty_cache,
     get_amp_dtype,
@@ -406,9 +415,15 @@ class MapAnything(nn.Module, PyTorchModelHubMixin):
         elif "dpt" in self.pred_head_type:
             # Initialize Dense Prediction Head for all views
             self.dpt_feature_head = DPTFeature(**pred_head_config["feature_head"])
-            self.dpt_regressor_head = DPTRegressionProcessor(
-                **pred_head_config["regressor_head"]
-            )
+            if pred_head_config["adaptor_type"].endswith("+gauss"):
+                # MapSplat: additional branch for per-pixel Gaussian parameters
+                self.dpt_regressor_head = GaussianDPTRegressionProcessor(
+                    **pred_head_config["regressor_head"]
+                )
+            else:
+                self.dpt_regressor_head = DPTRegressionProcessor(
+                    **pred_head_config["regressor_head"]
+                )
             self.dense_head = nn.Sequential(
                 self.dpt_feature_head, self.dpt_regressor_head
             )
@@ -516,6 +531,22 @@ class MapAnything(nn.Module, PyTorchModelHubMixin):
                 **pred_head_config["pose_adaptor"]
             )
             self.scene_rep_type = "raydirs+depth+pose+confidence+mask"
+        elif (
+            pred_head_config["adaptor_type"]
+            == "raydirs+depth+pose+confidence+mask+gauss"
+        ):
+            assert self.pred_head_type == "dpt+pose", (
+                "Ray directions + depth + pose + Gaussians can only be used as scene representation with dpt + pose head."
+            )
+            self.dense_adaptor = (
+                RayDirectionsPlusDepthPlusGaussiansWithConfidenceAndMaskAdaptor(
+                    **pred_head_config["dpt_adaptor"]
+                )
+            )
+            self.pose_adaptor = CamTranslationPlusQuatsAdaptor(
+                **pred_head_config["pose_adaptor"]
+            )
+            self.scene_rep_type = "raydirs+depth+pose+confidence+mask+gauss"
         elif pred_head_config["adaptor_type"] == "campointmap+pose":
             assert self.pred_head_type == "dpt+pose", (
                 "Camera pointmap + pose can only be used as scene representation with dpt + pose head."
@@ -617,7 +648,7 @@ class MapAnything(nn.Module, PyTorchModelHubMixin):
                 Valid options: ['pointmap', 'raymap+depth', 'raydirs+depth+pose', 'campointmap+pose', 'pointmap+raydirs+depth+pose' \
                                 'pointmap+confidence', 'raymap+depth+confidence', 'raydirs+depth+pose+confidence', 'campointmap+pose+confidence', 'pointmap+raydirs+depth+pose+confidence' \
                                 'pointmap+mask', 'raymap+depth+mask', 'raydirs+depth+pose+mask', 'campointmap+pose+mask', 'pointmap+raydirs+depth+pose+mask' \
-                                'pointmap+confidence+mask', 'raymap+depth+confidence+mask', 'raydirs+depth+pose+confidence+mask', 'campointmap+pose+confidence+mask', 'pointmap+raydirs+depth+pose+confidence+mask']"
+                                'pointmap+confidence+mask', 'raymap+depth+confidence+mask', 'raydirs+depth+pose+confidence+mask', 'campointmap+pose+confidence+mask', 'pointmap+raydirs+depth+pose+confidence+mask', 'raydirs+depth+pose+confidence+mask+gauss']"
             )
         self.scale_adaptor = ScaleAdaptor(**pred_head_config["scale_adaptor"])
 
@@ -1749,15 +1780,35 @@ class MapAnything(nn.Module, PyTorchModelHubMixin):
                 "raydirs+depth+pose+confidence",
                 "raydirs+depth+pose+mask",
                 "raydirs+depth+pose+confidence+mask",
+                "raydirs+depth+pose+confidence+mask+gauss",
             ]:
                 # Reshape output dense rep to (B * V, H, W, C)
                 output_dense_rep = dense_final_outputs.value.permute(
                     0, 2, 3, 1
                 ).contiguous()
                 # Get the predicted ray directions and depths along rays
-                output_ray_directions, output_depth_along_ray = output_dense_rep.split(
-                    [3, 1], dim=-1
-                )
+                if "gauss" in self.scene_rep_type:
+                    # MapSplat: also get the per-pixel Gaussian scales, opacities and quaternions
+                    (
+                        output_ray_directions,
+                        output_depth_along_ray,
+                        output_gauss_scale,
+                        output_gauss_opacity,
+                        output_gauss_quats,
+                    ) = output_dense_rep.split(
+                        [
+                            3,
+                            1,
+                            GAUSSIAN_SCALE_DIM,
+                            GAUSSIAN_OPACITY_DIM,
+                            GAUSSIAN_QUATERNION_DIM,
+                        ],
+                        dim=-1,
+                    )
+                else:
+                    output_ray_directions, output_depth_along_ray = (
+                        output_dense_rep.split([3, 1], dim=-1)
+                    )
                 # Get the predicted camera translations and quaternions
                 output_cam_translations, output_cam_quats = (
                     pose_final_outputs.value.split([3, 4], dim=-1)
@@ -1803,6 +1854,22 @@ class MapAnything(nn.Module, PyTorchModelHubMixin):
                             "metric_scaling_factor": scale_final_output,
                         }
                     )
+                if "gauss" in self.scene_rep_type:
+                    # MapSplat: per-pixel Gaussian parameters of each view, (B, H, W, C).
+                    # The scale is relative to the depth of the pixel; the means are "pts3d".
+                    output_gauss_scale_per_view = output_gauss_scale.chunk(
+                        num_views, dim=0
+                    )
+                    output_gauss_opacity_per_view = output_gauss_opacity.chunk(
+                        num_views, dim=0
+                    )
+                    output_gauss_quats_per_view = output_gauss_quats.chunk(
+                        num_views, dim=0
+                    )
+                    for i in range(num_views):
+                        res[i]["gauss_scale"] = output_gauss_scale_per_view[i]
+                        res[i]["gauss_opacity"] = output_gauss_opacity_per_view[i]
+                        res[i]["gauss_quats"] = output_gauss_quats_per_view[i]
             elif self.scene_rep_type in [
                 "campointmap+pose",
                 "campointmap+pose+confidence",
@@ -1931,7 +1998,7 @@ class MapAnything(nn.Module, PyTorchModelHubMixin):
                     Valid options: ['pointmap', 'raymap+depth', 'raydirs+depth+pose', 'campointmap+pose', 'pointmap+raydirs+depth+pose' \
                                     'pointmap+confidence', 'raymap+depth+confidence', 'raydirs+depth+pose+confidence', 'campointmap+pose+confidence', 'pointmap+raydirs+depth+pose+confidence' \
                                     'pointmap+mask', 'raymap+depth+mask', 'raydirs+depth+pose+mask', 'campointmap+pose+mask', 'pointmap+raydirs+depth+pose+mask' \
-                                    'pointmap+confidence+mask', 'raymap+depth+confidence+mask', 'raydirs+depth+pose+confidence+mask', 'campointmap+pose+confidence+mask', 'pointmap+raydirs+depth+pose+confidence+mask']"
+                                    'pointmap+confidence+mask', 'raymap+depth+confidence+mask', 'raydirs+depth+pose+confidence+mask', 'campointmap+pose+confidence+mask', 'pointmap+raydirs+depth+pose+confidence+mask', 'raydirs+depth+pose+confidence+mask+gauss']"
                 )
 
             # Get the output confidences for all views (if available) and add them to the result
