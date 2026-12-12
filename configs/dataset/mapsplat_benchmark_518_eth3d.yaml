@@ -1,0 +1,14 @@
+# MapSplat benchmark (paper Table 1): ETH3D.
+# 130 sets of 4 input views (covisibility random walk, threshold 0.18) + 4 held-out novel views whose
+# covisibility with the input views is at least 0.18. Fixed seed. See eth3d_wai/test/mapsplat.yaml.
+defaults:
+  - default
+  - override eth3d_wai/test: mapsplat
+  - _self_
+
+num_views: 8
+num_workers: 0
+resolution_test_eth3d: ${dataset.resolution_options.518_1_52_ar}
+
+test_dataset:
+  "+ 130 @ ${dataset.eth3d_wai.test.dataset_str}"

@@ -2,6 +2,9 @@
 #
 # This source code is licensed under the Apache License, Version 2.0
 # found in the LICENSE file in the root directory of this source tree.
+#
+# Modified by the MapSplat authors: view sampling with held-out novel views
+# (view_sampling_mode, sample_reference_and_neighbors) and reproducible scene replacement.
 
 """
 Base class for MapAnything datasets.
@@ -16,6 +19,10 @@ import torchvision.transforms as tvf
 from scipy.spatial.transform import Rotation
 
 from mapanything.datasets.base.easy_dataset import EasyDataset
+from mapanything.datasets.base.novel_view_sampling import (
+    NovelViewShortfallError,
+    sample_novel_views_by_covisibility,
+)
 from mapanything.utils.cropping import (
     bbox_from_intrinsics_in_out,
     camera_matrix_of_crop,
@@ -54,6 +61,11 @@ class BaseDataset(EasyDataset):
         aug_crop: int = 0,
         seed: int = None,
         max_num_retries: int = 5,
+        sample_reference_and_neighbors: bool = False,
+        view_sampling_mode: str = "randomwalk",
+        num_input_views: int | None = None,
+        novel_covisibility_thres: float | None = None,
+        novel_covisibility_direction: str = "candidate_to_input",
     ):
         """
         PyTorch dataset for multi-view images sampled from scenes, where the images form a single connected component.
@@ -80,6 +92,21 @@ class BaseDataset(EasyDataset):
             aug_crop (int): Augment crop. If int greater than 0, indicates the number of pixels to increase in target resolution.
             seed (int): Seed for the random number generator.
             max_num_retries (int): Maximum number of retries for loading a different sample from the dataset, if provided idx fails.
+            sample_reference_and_neighbors (bool): MapSplat training sampler, see view_sampling_mode="randomwalk".
+            view_sampling_mode (str): How the views of a sample are selected:
+                - "randomwalk" (default): a connected random walk on the covisibility graph (MapAnything).
+                  If `sample_reference_and_neighbors` is set and the number of views is even and above 2, the first
+                  half are input views from the random walk and the second half are one-hop covisible neighbours
+                  of the corresponding input views (MapSplat training: 4 input + 4 novel views).
+                - "covisibility": `num_input_views` input views by random walk at `covisibility_thres`, then the
+                  remaining views drawn uniformly among the views whose normalized max-over-input covisibility
+                  reaches `novel_covisibility_thres` (MapSplat evaluation). Novel views are distinct and disjoint
+                  from the input views; a scene without enough qualifying views raises NovelViewShortfallError
+                  and is replaced.
+            num_input_views (int): Number of input views for view_sampling_mode="covisibility".
+            novel_covisibility_thres (float): Novel-view covisibility threshold for view_sampling_mode="covisibility".
+            novel_covisibility_direction (str): "candidate_to_input" or "symmetric"; see
+                mapanything/datasets/base/novel_view_sampling.py.
         """
         self.num_views = num_views
         self.variable_num_views = variable_num_views
@@ -88,6 +115,29 @@ class BaseDataset(EasyDataset):
         self.covisibility_thres = covisibility_thres
         self._set_resolutions(resolution)
         self.principal_point_centered = principal_point_centered
+
+        # MapSplat: view sampling with held-out novel views
+        self.sample_reference_and_neighbors = sample_reference_and_neighbors
+        if view_sampling_mode not in ("randomwalk", "covisibility"):
+            raise ValueError(
+                f"Unknown view_sampling_mode {view_sampling_mode!r}; expected 'randomwalk' or 'covisibility'"
+            )
+        self.view_sampling_mode = view_sampling_mode
+        self.num_input_views = num_input_views
+        self.novel_covisibility_thres = novel_covisibility_thres
+        self.novel_covisibility_direction = novel_covisibility_direction
+        # Number of samples rejected because a scene had too few qualifying novel views (logged, not an error)
+        self.num_novel_view_shortfalls = 0
+        if view_sampling_mode == "covisibility":
+            assert num_input_views is not None, (
+                "view_sampling_mode='covisibility' requires num_input_views."
+            )
+            assert novel_covisibility_thres is not None, (
+                "view_sampling_mode='covisibility' requires novel_covisibility_thres."
+            )
+            assert not variable_num_views, (
+                "view_sampling_mode='covisibility' needs a fixed number of views."
+            )
 
         # Update the number of views if necessary and make it a list if variable_num_views is True
         if self.variable_num_views and self.num_views > self.num_views_min:
@@ -426,8 +476,82 @@ class BaseDataset(EasyDataset):
                 If False, uses only row access (faster for large memory-mapped arrays).
 
         Returns:
-            numpy.ndarray: Array of sampled view indices.
+            numpy.ndarray: Array of sampled view indices (input views first when novel views are held out).
         """
+        if self.view_sampling_mode == "covisibility":
+            # MapSplat evaluation sampler: input views by random walk, novel views among covisible candidates
+            num_input_views = self.num_input_views
+            assert 0 < num_input_views < num_views_to_sample, (
+                f"num_input_views={num_input_views} must be in (0, num_views_to_sample={num_views_to_sample})"
+            )
+            num_novel_views = num_views_to_sample - num_input_views
+            if num_views_in_scene < num_input_views + num_novel_views:
+                raise NovelViewShortfallError(
+                    f"scene has {num_views_in_scene} views, need {num_input_views} input + {num_novel_views} novel"
+                )
+            input_indices = self._random_walk_sampling(
+                scene_pairwise_covisibility,
+                num_input_views,
+                use_bidirectional_covis=use_bidirectional_covis,
+            )
+            # A dead-end walk must not duplicate an input view: duplicates would corrupt the novel-view exclusion set
+            if len(np.unique(input_indices)) < num_input_views:
+                raise NovelViewShortfallError(
+                    f"walk reached {len(np.unique(input_indices))} distinct input views, need {num_input_views}"
+                )
+            novel_indices = sample_novel_views_by_covisibility(
+                rng=self._rng,
+                scene_pairwise_covisibility=scene_pairwise_covisibility,
+                input_view_indices=input_indices,
+                num_novel_views=num_novel_views,
+                min_covisibility=self.novel_covisibility_thres,
+                direction=self.novel_covisibility_direction,
+            )
+            return np.concatenate([np.asarray(input_indices, dtype=int), novel_indices])
+
+        if (
+            self.sample_reference_and_neighbors
+            and num_views_to_sample % 2 == 0
+            and num_views_to_sample > 2
+        ):
+            # MapSplat training sampler: first half = input views from a random walk, second half = one
+            # one-hop covisible neighbour of each corresponding input view (novel rendering targets)
+            num_reference_views = num_views_to_sample // 2
+            num_novel_views = num_views_to_sample - num_reference_views
+            reference_indices = self._random_walk_sampling(
+                scene_pairwise_covisibility,
+                num_reference_views,
+                use_bidirectional_covis=use_bidirectional_covis,
+            )
+            if len(reference_indices) < num_reference_views:
+                reference_indices = self._rng.choice(
+                    reference_indices, size=num_reference_views, replace=True
+                )
+
+            target_indices = []
+            for n_i in range(num_novel_views):
+                ref_idx = int(reference_indices[n_i])
+                if use_bidirectional_covis:
+                    pairwise_covisibility = (
+                        scene_pairwise_covisibility[ref_idx, :]
+                        + scene_pairwise_covisibility[:, ref_idx].T
+                    ) / 2
+                else:
+                    pairwise_covisibility = scene_pairwise_covisibility[ref_idx, :]
+                pairwise_covisibility = pairwise_covisibility / (
+                    pairwise_covisibility[ref_idx] + 1e-8
+                )
+                pairwise_covisibility[ref_idx] = 0
+                neighbors = np.flatnonzero(
+                    pairwise_covisibility > self.covisibility_thres
+                )
+                # Without a covisible neighbour the input view itself is used as the target
+                target_idx = (
+                    self._rng.choice(neighbors) if len(neighbors) > 0 else ref_idx
+                )
+                target_indices.append(target_idx)
+            return np.concatenate([reference_indices, np.array(target_indices)])
+
         if num_views_to_sample == num_views_in_scene:
             # Select all views in the scene
             view_indices = self._rng.permutation(num_views_in_scene)
@@ -625,15 +749,26 @@ class BaseDataset(EasyDataset):
         if self.max_num_retries == 0:
             return self._getitem_fn(idx)
 
+        original_scene_idx = idx[0] if isinstance(idx, tuple) else idx
         num_retries = 0
         while num_retries <= self.max_num_retries:
             try:
                 return self._getitem_fn(idx)
             except Exception as e:
                 scene_idx = idx[0] if isinstance(idx, tuple) else idx
-                print(
-                    f"Error in {type(self).__name__}.__getitem__ for scene_idx={scene_idx}: {e}"
-                )
+                if isinstance(e, NovelViewShortfallError):
+                    # The scene cannot supply enough novel views: counted separately from data errors
+                    self.num_novel_view_shortfalls += 1
+                    print(
+                        f"Novel-view shortfall in {type(self).__name__} for scene_idx={scene_idx}: {e} "
+                        f"(total shortfalls: {self.num_novel_view_shortfalls})",
+                        flush=True,
+                    )
+                else:
+                    print(
+                        f"Error in {type(self).__name__}.__getitem__ for scene_idx={scene_idx}: {e}",
+                        flush=True,
+                    )
 
                 if num_retries >= self.max_num_retries:
                     print(
@@ -641,19 +776,27 @@ class BaseDataset(EasyDataset):
                     )
                     raise e
 
-                # Retry with a different scene index
+                # Retry with a different scene index. It is derived from the original index and the
+                # attempt number, so that scene replacement is reproducible across runs.
                 num_retries += 1
+                retry_rng = np.random.default_rng(
+                    seed=(self.seed or 0)
+                    + self._seed_offset
+                    + int(original_scene_idx) * 1000
+                    + num_retries
+                )
+                replacement_scene_idx = int(retry_rng.integers(0, len(self)))
                 if isinstance(idx, tuple):
                     # The scene index is the first element of the tuple
                     idx_list = list(idx)
-                    idx_list[0] = np.random.randint(0, len(self))
+                    idx_list[0] = replacement_scene_idx
                     idx = tuple(idx_list)
                 else:
                     # The scene index is idx
-                    idx = np.random.randint(0, len(self))
-                scene_idx = idx[0] if isinstance(idx, tuple) else idx
+                    idx = replacement_scene_idx
                 print(
-                    f"Retrying with scene_idx={scene_idx} ({num_retries} of {self.max_num_retries})"
+                    f"Retrying with scene_idx={replacement_scene_idx} ({num_retries} of {self.max_num_retries})",
+                    flush=True,
                 )
 
 

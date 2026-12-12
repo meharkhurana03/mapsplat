@@ -1,0 +1,40 @@
+# MapSplat evaluation sets: `num_input_views` input views from a covisibility random walk, then held-out novel
+# views drawn among the views whose covisibility with the input views reaches `novel_covisibility_thres`
+# (view_sampling_mode "covisibility", see mapanything/datasets/base/base_dataset.py).
+dataset_str:
+  "TartanAirV2WBWAI(
+    split='${dataset.tav2_wb_wai.test.split}',
+    resolution=${dataset.tav2_wb_wai.test.dataset_resolution},
+    principal_point_centered=${dataset.tav2_wb_wai.test.principal_point_centered},
+    seed=${dataset.tav2_wb_wai.test.seed},
+    transform='${dataset.tav2_wb_wai.test.transform}',
+    data_norm_type='${dataset.tav2_wb_wai.test.data_norm_type}',
+    ROOT='${dataset.tav2_wb_wai.test.ROOT}',
+    dataset_metadata_dir='${dataset.tav2_wb_wai.test.dataset_metadata_dir}',
+    variable_num_views=${dataset.tav2_wb_wai.test.variable_num_views},
+    num_views=${dataset.tav2_wb_wai.test.num_views},
+    covisibility_thres=${dataset.tav2_wb_wai.test.covisibility_thres},
+    max_num_retries=${dataset.tav2_wb_wai.test.max_num_retries},
+    sample_reference_and_neighbors=${dataset.tav2_wb_wai.test.sample_reference_and_neighbors},
+    view_sampling_mode='${dataset.tav2_wb_wai.test.view_sampling_mode}',
+    num_input_views=${dataset.tav2_wb_wai.test.num_input_views},
+    novel_covisibility_thres=${dataset.tav2_wb_wai.test.novel_covisibility_thres},
+    novel_covisibility_direction='${dataset.tav2_wb_wai.test.novel_covisibility_direction}')"
+split: 'test'
+dataset_resolution: ${dataset.resolution_test_tav2_wb}
+principal_point_centered: ${dataset.principal_point_centered}
+seed: 777
+transform: 'imgnorm'
+data_norm_type: ${model.data_norm_type}
+ROOT: ${root_data_dir}/tav2_wb
+dataset_metadata_dir: ${mapanything_dataset_metadata_dir}
+variable_num_views: false
+num_views: ${dataset.num_views}
+covisibility_thres: 0.7
+max_num_retries: 32
+sample_reference_and_neighbors: false
+view_sampling_mode: "covisibility"
+num_input_views: 4
+novel_covisibility_thres: 0.7
+# "symmetric" reproduces the sets of the paper; see mapanything/datasets/base/novel_view_sampling.py
+novel_covisibility_direction: "symmetric"

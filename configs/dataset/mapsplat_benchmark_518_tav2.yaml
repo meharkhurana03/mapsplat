@@ -1,0 +1,14 @@
+# MapSplat benchmark (paper Table 1): TartanAirV2-WB, test split.
+# 50 sets of 4 input views (covisibility random walk, threshold 0.7) + 4 held-out novel views whose
+# covisibility with the input views is at least 0.7. Fixed seed. See tav2_wb_wai/test/mapsplat.yaml.
+defaults:
+  - default
+  - override tav2_wb_wai/test: mapsplat
+  - _self_
+
+num_views: 8
+num_workers: 0
+resolution_test_tav2_wb: ${dataset.resolution_options.518_1_00_ar}
+
+test_dataset:
+  "+ 50 @ ${dataset.tav2_wb_wai.test.dataset_str}"

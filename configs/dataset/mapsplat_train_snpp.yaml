@@ -1,0 +1,31 @@
+# MapSplat training data (paper): ScanNet++V2, 10,000 sets of 8 views per epoch.
+# Each set has 4 input views from a covisibility random walk (threshold 0.8) and one one-hop covisible
+# neighbour of each input view, used only as a novel rendering target. Validation uses the same sampler
+# on the val split. See scannetpp_wai/{train,val}/mapsplat.yaml.
+defaults:
+  - default
+  - override scannetpp_wai/train: mapsplat
+  - override scannetpp_wai/val: mapsplat
+  - _self_
+
+num_views: 8
+num_workers: 3
+resolution_train: ${dataset.resolution_options.518_1_52_ar}
+resolution_val: ${dataset.resolution_options.518_1_52_ar}
+resolution_val_scannetpp: ${dataset.resolution_options.518_1_52_ar}
+
+scannetpp_wai:
+  val:
+    # Same sampler as for training (not the benchmark sampler)
+    view_sampling_mode: "randomwalk"
+    sample_reference_and_neighbors: true
+    covisibility_thres: 0.8
+    max_num_retries: 5
+    num_input_views: null
+    novel_covisibility_thres: null
+    novel_covisibility_direction: "candidate_to_input"
+
+train_dataset:
+  "+ 10_000 @ ${dataset.scannetpp_wai.train.dataset_str}"
+test_dataset:
+  "+ 300 @ ${dataset.scannetpp_wai.val.dataset_str}"

@@ -27,6 +27,14 @@ from mapanything.datasets.wai.unrealstereo4k import UnrealStereo4KWAI  # noqa
 from mapanything.utils.train_tools import get_rank, get_world_size
 
 
+def build_dataset_from_string(dataset_str):
+    """
+    Instantiate a dataset from its specification string, e.g. "+ 300 @ ScanNetPPWAI(split='val', ...)"
+    as composed by the Hydra configs in configs/dataset/.
+    """
+    return eval(dataset_str)
+
+
 def get_test_data_loader(
     dataset, batch_size, num_workers=8, shuffle=False, drop_last=False, pin_mem=True
 ):
