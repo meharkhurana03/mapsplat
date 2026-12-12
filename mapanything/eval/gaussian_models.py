@@ -70,6 +70,12 @@ def load_model_for_benchmark(args, device):
     del ckpt
     print(f"  missing keys   : {load_res.missing_keys}")
     print(f"  unexpected keys: {load_res.unexpected_keys}")
+    if args.gaussian_method == "mapsplat" and any(
+        "conv3" in key for key in load_res.missing_keys
+    ):
+        raise ValueError(
+            f"{ckpt_path} has no Gaussian branch (dpt_regressor_head.conv3): it is not a MapSplat checkpoint"
+        )
     model.to(device)
     model.eval()
     for p in model.parameters():

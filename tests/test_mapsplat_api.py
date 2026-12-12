@@ -140,6 +140,12 @@ def test_infer_gaussians_matches_the_evaluation_path(device):
         gaussians["camera_poses"][0], torch.eye(4, device=device), atol=1e-2, rtol=0
     )
 
+    # Intrinsics from the central rays: the focal length is that of the ground-truth camera
+    gt_fx = ref["batch"][0]["camera_intrinsics"][1, 0, 0].item()
+    assert float(gaussians["intrinsics"][0, 0, 0]) == pytest.approx(gt_fx, rel=0.05)
+    preds = model.infer(views, apply_mask=False, mask_edges=False)
+    assert float(preds[0]["intrinsics"][1, 0, 0]) == pytest.approx(gt_fx, rel=0.05)
+
     # Rendering at the predicted input cameras reproduces the predicted depth where it is opaque
     rgb, depth, alpha = model.render(
         gaussians, gaussians["camera_poses"], gaussians["intrinsics"]

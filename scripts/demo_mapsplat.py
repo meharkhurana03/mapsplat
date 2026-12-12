@@ -122,11 +122,10 @@ def main():
     rgb, depth, _ = model.render(
         gaussians, gaussians["camera_poses"], gaussians["intrinsics"]
     )
-    vmax = (
-        float(torch.quantile(depth[depth > 0].float(), 0.99))
-        if (depth > 0).any()
-        else 10.0
-    )
+    rendered = depth[depth > 0].float()
+    # torch.quantile is limited to 2^24 elements: subsample
+    rendered = rendered[:: max(1, rendered.numel() // 1_000_000)]
+    vmax = float(torch.quantile(rendered, 0.99)) if rendered.numel() else 10.0
     norm = IMAGE_NORMALIZATION_DICT[views[0]["data_norm_type"][0]]
     for i, view in enumerate(views):
         img = (view["img"][0].cpu().permute(1, 2, 0) * norm.std + norm.mean).clamp(0, 1)

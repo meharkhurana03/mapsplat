@@ -24,6 +24,7 @@ from mapanything.utils.gaussian_inference import (
     gaussians_from_predictions,
     render_views,
 )
+from mapanything.utils.geometry import recover_pinhole_intrinsics_from_ray_directions
 
 
 class MapSplat(MapAnything):
@@ -36,6 +37,25 @@ class MapSplat(MapAnything):
     # Gaussian scale settings the released model was trained and evaluated with
     depth_scale = True
     scale_clamp_max = 0.3
+
+    def infer(self, views, *args, **kwargs):
+        """
+        `MapAnything.infer`, with the intrinsics recovered from the central rays of each view.
+
+        The ray directions predicted by MapSplat are unreliable in a thin band at the image border
+        (some point behind the camera), so the least-squares fit over all rays that MapAnything
+        uses returns unusable intrinsics. `use_multiview_confidence` relies on that fit and is not
+        supported.
+        """
+        if kwargs.get("use_multiview_confidence", False):
+            raise ValueError("use_multiview_confidence is not supported by MapSplat")
+        preds = super().infer(views, *args, **kwargs)
+        for pred in preds:
+            if "ray_directions" in pred:
+                pred["intrinsics"] = recover_pinhole_intrinsics_from_ray_directions(
+                    pred["ray_directions"], use_geometric_calculation=True
+                )
+        return preds
 
     @torch.inference_mode()
     def infer_gaussians(
