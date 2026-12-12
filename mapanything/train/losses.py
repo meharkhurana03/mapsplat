@@ -2,6 +2,8 @@
 #
 # This source code is licensed under the Apache License, Version 2.0
 # found in the LICENSE file in the root directory of this source tree.
+#
+# Modified by the MapSplat authors: DepthOnlyLoss (loss on rendered depth), at the end of the file.
 
 """
 Multi-view geometric losses for training 3D reconstruction models.
@@ -28,6 +30,7 @@ from mapanything.utils.geometry import (
     quaternion_to_rotation_matrix,
     transform_pose_using_quats_and_trans_2_to_1,
 )
+from mapanything.utils.misc import invalid_to_zeros
 
 
 def get_loss_terms_and_details(
@@ -5646,3 +5649,201 @@ class DisentangledFactoredGeometryScaleRegr3DPlusNormalGMLoss(
         losses = Sum(*loss_terms)
 
         return losses, (details | {})
+
+
+class DepthOnlyLoss(Criterion, MultiLoss):
+    """
+    MapSplat training loss: a loss on depth maps rendered from the predicted Gaussians.
+
+    The loss takes lists of ground-truth depth maps, rendered depth maps and validity masks, one
+    entry per rendered view (the views of all multi-view sets of a batch, see
+    mapanything/train/render_loss.py). It is the sum of
+      - the base criterion on the valid pixels of each view, averaged over views, and
+      - (if gm_loss_weight > 0) a multi-scale gradient-matching loss on each view,
+    both computed on normalized depth, in log space if loss_in_log.
+
+    Normalization (this is what the released model was trained with). Ground truth and prediction
+    are normalized independently (unless gt_scale). The normalization factor is NOT one mean depth
+    per multi-view set: each depth map is passed to the normalization as (H, W, 1), where it is
+    read as a batch of H rows, so the factor is the mean valid depth of each image row, computed
+    jointly over the same row of all views in the list. The loss is therefore invariant to a
+    rescaling of the prediction as a whole and of each image row separately. `norm_mode` only
+    selects the statistic ("avg"); its "?" prefix has no effect here.
+    """
+
+    def __init__(
+        self,
+        criterion,
+        norm_mode="?avg_dis",
+        gt_scale=False,
+        loss_in_log=True,
+        depth_loss_weight=1,
+        gm_loss_weight=0,
+    ):
+        """
+        Args:
+            criterion (BaseCriterion): Base criterion of the depth term.
+            norm_mode (str): Normalization statistic; only "avg_dis" / "?avg_dis" are supported.
+                An empty string disables normalization.
+            gt_scale (bool): If True, the prediction is divided by the normalization factor of the
+                ground truth (scale-aware loss). Default: False.
+            loss_in_log (bool): Compute both terms on log(1 + normalized depth). Default: True.
+            depth_loss_weight (float): Weight of the depth term. Default: 1.
+            gm_loss_weight (float): Weight of the gradient-matching term. Default: 0.
+        """
+        super().__init__(criterion)
+        if norm_mode.startswith("?"):
+            self.norm_all = False
+            norm_mode = norm_mode[1:]
+        else:
+            self.norm_all = True
+        self.norm_mode = norm_mode
+        self.gt_scale = gt_scale
+        self.loss_in_log = loss_in_log
+        self.depth_loss_weight = depth_loss_weight
+        self.gm_loss_weight = gm_loss_weight
+
+    def normalize_depths(self, gt_depths, pred_depths, masks):
+        """
+        Normalize ground-truth and predicted depth maps (see the class docstring).
+
+        Args:
+            gt_depths: List of ground-truth depth maps (H, W, 1), one per view.
+            pred_depths: List of rendered depth maps (H, W, 1), one per view.
+            masks: List of validity masks (H, W), one per view.
+
+        Returns:
+            (normalized ground-truth depth maps, normalized rendered depth maps)
+        """
+        n_views = len(gt_depths)
+
+        if not self.norm_mode:
+            return gt_depths, pred_depths
+
+        norm_strategy = self.norm_mode.split("_")[0]
+
+        expanded_masks = []
+        for i in range(n_views):
+            mask = masks[i]
+            while mask.ndim < len(gt_depths[i].shape) - 1:
+                mask = mask.unsqueeze(0)
+            expanded_masks.append(mask)
+
+        # invalid_to_zeros reads the first dimension as the batch dimension. For (H, W, 1) depth
+        # maps this is the image row: nnz is the number of valid pixels of each row.
+        gt_nan_list = [
+            invalid_to_zeros(gt_depths[i], expanded_masks[i], ndim=3)
+            for i in range(n_views)
+        ]
+        pred_nan_list = [
+            invalid_to_zeros(pred_depths[i], expanded_masks[i], ndim=3)
+            for i in range(n_views)
+        ]
+
+        # (H, n_views * W, 1): the same row of all views side by side
+        all_gt = torch.cat([nan_pts for nan_pts, _ in gt_nan_list], dim=1)
+        all_pred = torch.cat([nan_pts for nan_pts, _ in pred_nan_list], dim=1)
+        gt_nnz_list = [nnz for _, nnz in gt_nan_list]
+        pred_nnz_list = [nnz for _, nnz in pred_nan_list]
+
+        all_gt_depth = all_gt.abs().squeeze(-1)
+        all_pred_depth = all_pred.abs().squeeze(-1)
+
+        if norm_strategy == "avg":
+            # (H,): mean valid depth of each row over all views
+            gt_norm_factor = all_gt_depth.sum(dim=1) / (sum(gt_nnz_list) + 1e-8)
+            pred_norm_factor = all_pred_depth.sum(dim=1) / (sum(pred_nnz_list) + 1e-8)
+        else:
+            raise ValueError(f"Unsupported norm_strategy: {norm_strategy}")
+
+        gt_norm_factor = gt_norm_factor.clip(min=1e-8)
+        pred_norm_factor = pred_norm_factor.clip(min=1e-8)
+
+        # (H, 1, 1), broadcast over the pixels of each row
+        while gt_norm_factor.ndim < gt_depths[0].ndim:
+            gt_norm_factor = gt_norm_factor.unsqueeze(-1)
+        while pred_norm_factor.ndim < pred_depths[0].ndim:
+            pred_norm_factor = pred_norm_factor.unsqueeze(-1)
+
+        norm_gt_depths = [gt / gt_norm_factor for gt in gt_depths]
+        if self.gt_scale:
+            norm_pred_depths = [pred / gt_norm_factor for pred in pred_depths]
+        else:
+            norm_pred_depths = [pred / pred_norm_factor for pred in pred_depths]
+
+        return norm_gt_depths, norm_pred_depths
+
+    def compute_loss(
+        self,
+        gt_depth_list,
+        pred_depth_list,
+        mask_list,
+        scales=None,
+        opacities=None,
+        **kw,
+    ):
+        """
+        Args:
+            gt_depth_list: List of ground-truth depth maps (H, W, 1), one per rendered view.
+            pred_depth_list: List of rendered depth maps (H, W, 1), one per rendered view.
+            mask_list: List of validity masks (H, W), one per rendered view.
+            scales, opacities: Gaussian parameters (unused).
+
+        Returns:
+            (loss, details)
+        """
+        gt_depths = torch.stack(gt_depth_list)  # (N, H, W, 1)
+        pred_depths = torch.stack(pred_depth_list)  # (N, H, W, 1)
+        masks = torch.stack(mask_list)  # (N, H, W)
+        n_views = gt_depths.shape[0]
+
+        norm_gt_depths, norm_pred_depths = self.normalize_depths(
+            [gt_depths[i] for i in range(n_views)],
+            [pred_depths[i] for i in range(n_views)],
+            [masks[i] for i in range(n_views)],
+        )
+        norm_gt_depths = torch.stack(norm_gt_depths)
+        norm_pred_depths = torch.stack(norm_pred_depths)
+
+        if self.loss_in_log:
+            norm_gt_depths = apply_log_to_norm(norm_gt_depths)
+            norm_pred_depths = apply_log_to_norm(norm_pred_depths)
+
+        depth_losses = []
+        gradient_matching_losses = []
+        for i in range(n_views):
+            mask_i = masks[i]
+
+            # Gradient-matching term on the full image, with the mask
+            if self.gm_loss_weight > 0:
+                gm_loss = compute_gradient_matching_loss(
+                    norm_pred_depths[i].unsqueeze(0),
+                    norm_gt_depths[i].unsqueeze(0),
+                    mask_i.unsqueeze(0),
+                )
+                gradient_matching_losses.append(gm_loss * self.gm_loss_weight)
+
+            # Depth term on the valid pixels
+            if mask_i.sum() == 0:
+                continue
+            loss_i = self.criterion(
+                norm_pred_depths[i][mask_i], norm_gt_depths[i][mask_i], factor="depth"
+            )
+            depth_losses.append(loss_i * self.depth_loss_weight)
+
+        total_loss = 0.0
+        details = {}
+        if len(depth_losses) > 0:
+            depth_loss = torch.stack(depth_losses).mean()
+            total_loss += depth_loss
+            details["DepthOnlyLoss_depth"] = float(depth_loss)
+        if len(gradient_matching_losses) > 0:
+            gm_loss = torch.stack(gradient_matching_losses).mean()
+            total_loss += gm_loss
+            details["DepthOnlyLoss_gradient_matching"] = float(gm_loss)
+
+        if total_loss == 0.0:
+            # No valid pixels: zero loss that still supports backward()
+            total_loss = torch.tensor(0.0, device=gt_depths.device, requires_grad=True)
+
+        return (total_loss, details)

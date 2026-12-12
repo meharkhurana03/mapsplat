@@ -2,6 +2,9 @@
 #
 # This source code is licensed under the Apache License, Version 2.0
 # found in the LICENSE file in the root directory of this source tree.
+#
+# Modified by the MapSplat authors: training with the loss on rendered depth (DepthOnlyLoss) and
+# logging of the gradient norm of each parameter group.
 
 """
 Training Code for MapAnything.
@@ -30,6 +33,7 @@ import mapanything.utils.train_tools as train_tools
 from mapanything.datasets import get_test_data_loader, get_train_data_loader
 from mapanything.models import init_model
 from mapanything.train.losses import *  # noqa
+from mapanything.train.render_loss import render_loss_of_one_batch_multi_view
 from mapanything.utils.inference import loss_of_one_batch_multi_view
 from mapanything.utils.train_tools import NativeScalerWithGradNormCount as NativeScaler
 
@@ -383,6 +387,61 @@ def build_dataset(
     return loader
 
 
+def compute_loss_of_one_batch(batch, model, criterion, device, args):
+    """
+    Loss of one batch of multi-view sets.
+
+    MapSplat (DepthOnlyLoss) supervises depth maps rendered from the predicted Gaussians, see
+    mapanything/train/render_loss.py. All other criteria supervise the model outputs directly.
+
+    Returns:
+        (loss, loss_details)
+    """
+    kwargs = {
+        "use_amp": bool(args.train_params.amp),
+        "amp_dtype": args.train_params.amp_dtype,
+        "ret": "loss",
+    }
+    if isinstance(criterion, DepthOnlyLoss):
+        return render_loss_of_one_batch_multi_view(
+            batch, model, criterion, device, args=args, **kwargs
+        )
+    return loss_of_one_batch_multi_view(batch, model, criterion, device, **kwargs)
+
+
+def parameter_group_gradient_norms(
+    optimizer, param_groups_name_to_idx_map, total_norm_before_clipping, clip_grad
+):
+    """
+    Gradient L2 norm of each named parameter group (submodule) after and before clipping.
+
+    Must be called after the gradients have been clipped. Clipping multiplies all gradients by
+    min(1, clip_grad / total_norm), so the norms before clipping follow from the norms after it.
+
+    Returns:
+        dict with "grad_norm_post/<name>", "grad_norm_pre/<name>" and the two totals.
+    """
+    squared_norms = {}
+    for name, group_indices in param_groups_name_to_idx_map.items():
+        squared = 0.0
+        for group_idx in group_indices:
+            for param in optimizer.param_groups[group_idx]["params"]:
+                if param.grad is not None:
+                    squared += float(param.grad.detach().float().pow(2).sum())
+        squared_norms[name] = squared
+    clip_factor = 1.0
+    if clip_grad is not None and total_norm_before_clipping is not None:
+        clip_factor = min(1.0, clip_grad / (float(total_norm_before_clipping) + 1e-6))
+    norms = {}
+    for name, squared in squared_norms.items():
+        norms[f"grad_norm_post/{name}"] = math.sqrt(squared)
+        norms[f"grad_norm_pre/{name}"] = math.sqrt(squared) / clip_factor
+    total_post = math.sqrt(sum(squared_norms.values()))
+    norms["grad_norm_post/total"] = total_post
+    norms["grad_norm_pre/total"] = total_post / clip_factor
+    return norms
+
+
 def train_one_epoch(
     model: torch.nn.Module,
     criterion: torch.nn.Module,
@@ -461,15 +520,7 @@ def train_one_epoch(
                 args.train_params.submodule_configs,
             )
 
-        loss_tuple = loss_of_one_batch_multi_view(
-            batch,
-            model,
-            criterion,
-            device,
-            use_amp=bool(args.train_params.amp),
-            amp_dtype=args.train_params.amp_dtype,
-            ret="loss",
-        )
+        loss_tuple = compute_loss_of_one_batch(batch, model, criterion, device, args)
         loss, loss_details = loss_tuple  # criterion returns two values
         if n_views > 2:
             loss = loss * (
@@ -524,6 +575,16 @@ def train_one_epoch(
             clip_grad=1.0,
         )
 
+        # Gradient norm of each parameter group, before and after clipping (at logging iterations)
+        group_gradient_norms = None
+        if (
+            log_writer is not None
+            and (data_iter_step + 1) % (accum_iter * args.train_params.print_freq) == 0
+        ):
+            group_gradient_norms = parameter_group_gradient_norms(
+                optimizer, param_groups_name_to_idx_map, gradient_norm, clip_grad=1.0
+            )
+
         # Zero out the gradients to prepare for the next iteration of gradient descent
         if (data_iter_step + 1) % accum_iter == 0:
             optimizer.zero_grad()
@@ -556,6 +617,9 @@ def train_one_epoch(
             log_writer.add_scalar("train_loss", loss_value_reduce, epoch_1000x)
             if gradient_norm is not None:
                 log_writer.add_scalar("train_grad_norm", gradient_norm, epoch_1000x)
+            if group_gradient_norms is not None:
+                for name, val in group_gradient_norms.items():
+                    log_writer.add_scalar(name, val, epoch_1000x)
             for submodule_name in param_groups_name_to_idx_map:
                 lr_name = (
                     f"train_lr_{submodule_name}"
@@ -634,15 +698,7 @@ def test_one_epoch(
         metric_logger.log_every(data_loader, args.train_params.print_freq, header)
     ):
         n_views = len(batch)
-        loss_tuple = loss_of_one_batch_multi_view(
-            batch,
-            model,
-            criterion,
-            device,
-            use_amp=bool(args.train_params.amp),
-            amp_dtype=args.train_params.amp_dtype,
-            ret="loss",
-        )
+        loss_tuple = compute_loss_of_one_batch(batch, model, criterion, device, args)
         loss_value, loss_details = loss_tuple  # criterion returns two values
         if n_views > 2:
             loss_value = loss_value * (

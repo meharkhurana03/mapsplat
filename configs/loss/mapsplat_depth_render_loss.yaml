@@ -1,0 +1,6 @@
+# MapSplat: loss on depth maps rendered from the predicted Gaussians at the input and novel views
+# (mapanything/train/render_loss.py). Robust regression on normalized log depth plus a multi-scale
+# gradient-matching term. See DepthOnlyLoss in mapanything/train/losses.py for the normalization.
+train_criterion: "DepthOnlyLoss(RobustRegressionLoss(alpha=0.5, scaling_c=0.25), norm_mode='?avg_dis', gt_scale=False, loss_in_log=True, depth_loss_weight=1.0, gm_loss_weight=0.04)"
+# Validation Loss
+test_criterion: "DepthOnlyLoss(RobustRegressionLoss(alpha=0.5, scaling_c=0.25), norm_mode='?avg_dis', gt_scale=False, loss_in_log=True, depth_loss_weight=1.0, gm_loss_weight=0.04)"

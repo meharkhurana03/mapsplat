@@ -1,0 +1,77 @@
+# MapSplat training recipe of the paper (released checkpoint).
+# 30 epochs of 10,000 multi-view sets; with 4 GPUs x 8 sets per GPU this is 312 iterations per
+# epoch and 9,360 iterations in total. Linear warm-up for 3 epochs, then half-cycle cosine decay.
+defaults:
+  - default
+
+# Parameter groups. A parameter belongs to the FIRST entry whose name is a prefix of the parameter
+# name, so "dpt_regressor_head.conv3" (the Gaussian branch) must stay above "dpt_regressor_head".
+# An entry with lr 0 freezes its parameters. Parameters that match no entry (the multi-view
+# transformer) use the default lr below, which is 0: they are not updated.
+submodule_configs:
+  # Gaussian branch of the DPT regressor
+  dpt_regressor_head.conv3:
+    lr: 5.0e-05
+    min_lr: 2.0e-05
+    warmup_epochs: ${train_params.warmup_epochs}
+    weight_decay: ${train_params.weight_decay}
+    schedule_type: ${train_params.schedule_type}
+  # Image encoder (frozen)
+  encoder:
+    lr: 0
+    min_lr: 0
+    warmup_epochs: ${train_params.warmup_epochs}
+    weight_decay: ${train_params.weight_decay}
+    schedule_type: ${train_params.schedule_type}
+  # MapAnything prediction heads
+  dpt_feature_head:
+    lr: 1e-6
+    min_lr: 1e-7
+    warmup_epochs: ${train_params.warmup_epochs}
+    weight_decay: ${train_params.weight_decay}
+    schedule_type: ${train_params.schedule_type}
+  dpt_regressor_head:
+    lr: 1e-6
+    min_lr: 1e-7
+    warmup_epochs: ${train_params.warmup_epochs}
+    weight_decay: ${train_params.weight_decay}
+    schedule_type: ${train_params.schedule_type}
+  pose_head:
+    lr: 1e-6
+    min_lr: 1e-7
+    warmup_epochs: ${train_params.warmup_epochs}
+    weight_decay: ${train_params.weight_decay}
+    schedule_type: ${train_params.schedule_type}
+  scale_head:
+    lr: 1e-6
+    min_lr: 1e-7
+    warmup_epochs: ${train_params.warmup_epochs}
+    weight_decay: ${train_params.weight_decay}
+    schedule_type: ${train_params.schedule_type}
+
+epochs: 30
+lr: 0
+min_lr: 0
+warmup_epochs: 3
+keep_freq: 2
+eval_freq: 1
+# Images per GPU: 8 multi-view sets of 8 views (4 input + 4 novel). Lower it for less GPU memory.
+max_num_of_imgs_per_gpu: 64
+
+## Rendering (mapanything/train/render_loss.py)
+# Views encoded by the model
+input_view_ids: [0, 1, 2, 3]
+# Views whose Gaussians are merged and rendered
+reference_view_ids: [0, 1, 2, 3]
+# Views at which depth is rendered and supervised: the input views and the novel views
+target_view_ids: [0, 1, 2, 3, 4, 5, 6, 7]
+# Keep every n-th per-pixel Gaussian in H and W
+gaussian_stride: 1
+# Render depth only
+ignore_colors: true
+# Alignment of the Gaussians to the ground-truth frame before rendering: as_is | scale | sim3
+gaussian_alignment_mode: as_is
+# Upper clamp of the Gaussian scales (metres)
+gaussian_scale_clamp_max: 0.3
+# Absolute Gaussian scale = predicted relative scale * predicted depth along the ray
+depth_scale: true
