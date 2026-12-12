@@ -1,0 +1,88 @@
+# MapSplat novel-view depth benchmark (paper Table 1).
+#
+#   python benchmarking/novel_view_depth/benchmark.py machine=<your machine> \
+#       dataset=mapsplat_benchmark_518_snpp model.pretrained=checkpoints/mapsplat.pth
+#   python benchmarking/novel_view_depth/benchmark.py machine=<your machine> \
+#       dataset=mapsplat_benchmark_518_snpp gaussian_method=pointmap model=mapanything \
+#       model.pretrained=checkpoints/facebook_map-anything.pth
+#
+# For each multi-view set the model sees the 4 input views. Its Gaussians are rendered with the
+# ground-truth cameras at the 4 held-out novel views (and at the 4 input views).
+defaults:
+  - machine: default
+  - model: mapsplat
+  - dataset: mapsplat_benchmark_518_snpp
+  - _self_
+
+output_dir: ${hydra:run.dir}
+root_data_dir: ${machine.root_data_dir}
+mapanything_dataset_metadata_dir: ${machine.mapanything_dataset_metadata_dir}
+root_pretrained_checkpoints_dir: ${machine.root_pretrained_checkpoints_dir}
+root_experiments_dir: ${machine.root_experiments_dir}
+root_uniception_pretrained_checkpoints_dir: ${machine.root_uniception_pretrained_checkpoints_dir}
+
+seed: 0
+disable_cudnn_benchmark: true
+amp: 1
+amp_dtype: "bf16"
+
+# Multi-view sets per forward pass (per GPU under torchrun)
+batch_size: 1
+# Number of input views; the remaining views of each set are novel views
+num_input_views: 4
+# Evaluate only the first N batches of each dataset (null = all)
+max_batches: null
+
+# How Gaussians are obtained from the model:
+#   mapsplat - the Gaussian head of MapSplat (model=mapsplat)
+#   pointmap - baseline for models that predict one 3D point per pixel, such as MapAnything
+#              (model=mapanything): one isotropic Gaussian per predicted point with
+#              sigma = clamp(pointmap_scale_factor * depth_along_ray, 1e-6, 0.3), opacity = pointmap_opacity
+gaussian_method: "mapsplat"
+
+# MapSplat Gaussian scales: predicted relative scale [* depth_along_ray if depth_scale], clamped to
+# [1e-6, gaussian_scale_clamp_max]. These must match the settings the checkpoint was trained with.
+depth_scale: true
+gaussian_scale_clamp_max: 0.3
+
+# Pointmap baseline Gaussians
+pointmap_scale_factor: 0.001
+pointmap_opacity: 0.9
+
+# Alignment of the predicted Gaussians to the ground-truth frame before rendering:
+#   as_is - none; scale - global median scale; sim3 - Umeyama Sim(3).
+# See mapanything/eval/gaussian_models.py for what the alignment is estimated from.
+gaussian_alignment_mode: "scale"
+
+# Depth used by the metrics: ray_depth (depth along the ray) | z_depth
+depth_metric_type: "ray_depth"
+
+# Split of novel-view pixels into covisible / non-covisible (see mapanything/eval/covisibility.py):
+#   frustum            - the 3D point of the pixel projects inside at least one input frustum (paper Table 1)
+#   depth_assoc        - ... and agrees with the ground-truth depth of that input view (occlusion-aware)
+#   depth_assoc_strict - 3-way split: covisible (depth agrees) / non-covisible (outside every input
+#                        frustum or behind valid input geometry) / ambiguous (no input depth to decide)
+covis_mode: "frustum"
+# Further splits scored on the same renders, stored as novel_<mode>_<bucket>_* (e.g. [depth_assoc, depth_assoc_strict])
+extra_covis_modes: []
+# Depth-association tolerance: |z - d_in| < abs + rel * z - log(0.5) * temp (values of the dataset preprocessing)
+depth_assoc:
+  abs_thres: 0.1
+  rel_thres: 0.005
+  temp: 0.1
+  min_depth: 0.04
+
+# Optional outputs (metrics are always written)
+save_visualizations: false
+save_eval_maps: false
+
+model:
+  # .pth checkpoint ({"model": state_dict}) of the model selected above
+  pretrained: ???
+  encoder:
+    # All weights come from the checkpoint: do not fetch the DINOv2 weights from torch hub
+    torch_hub_pretrained: false
+
+hydra:
+  run:
+    dir: ${root_experiments_dir}/novel_view_depth_benchmark/${now:%Y-%m-%d_%H-%M-%S}
