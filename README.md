@@ -109,11 +109,10 @@ non-covisible pixels over the three datasets, not values of this view.
 
 This repository is MapAnything (commit `b9e220c`, version 1.1.4) followed by the commits that add
 MapSplat. Everything in MapAnything works as before; its documentation is in
-[README_MAPANYTHING.md](README_MAPANYTHING.md). What MapSplat adds is listed [below](#what-mapsplat-adds).
+[README_MAPANYTHING.md](README_MAPANYTHING.md).
 
 **Contents:** [Installation](#installation) · [Quick start](#quick-start) · [Weights](#weights) ·
 [Reproducing the paper](#reproducing-the-paper-table-1) · [Training](#training) ·
-[What MapSplat adds](#what-mapsplat-adds) · [Known limitations](#known-limitations) ·
 [License](#license) · [Citation](#citation)
 
 ## Installation
@@ -224,24 +223,6 @@ per GPU, 30 epochs of 312 iterations. The Gaussian branch is trained with a lear
   (`freeze_params_with_zero_lr`, about 30% faster, and `exact_target_cameras`). The properties of
   the paper run that they address are described in
   [docs/mapsplat_implementation_details.md](docs/mapsplat_implementation_details.md).
-
-## What MapSplat adds
-
-| | |
-|---|---|
-| Model | `mapanything/models/mapanything/gaussian_head.py` (Gaussian branch of the DPT regressor and its adaptors), the `+gauss` scene representation in `model.py`, `mapanything/models/mapsplat.py`, `configs/model/mapsplat.yaml` |
-| Rendering | `mapanything/utils/gaussian_render.py`, `gaussian_inference.py`, `gaussian_alignment.py` |
-| Data | Samplers with held-out novel views in `mapanything/datasets/base/` (`base_dataset.py`, `novel_view_sampling.py`), `configs/dataset/mapsplat_*.yaml` |
-| Training | `mapanything/train/render_loss.py`, `DepthOnlyLoss` in `losses.py`, `configs/train_mapsplat.yaml` |
-| Evaluation | `mapanything/eval/`, `benchmarking/novel_view_depth/`, `configs/novel_view_depth_benchmark.yaml` |
-| Tests | `tests/` (see [tests/README.md](tests/README.md)): unit tests, and tests that compare this repository with the code that produced the paper |
-
-## Known limitations
-
-* The model was trained with 4 input views on indoor scenes (ScanNet++V2).
-* The predicted ray directions are unreliable in a thin band at the image border. Recover camera
-  intrinsics from the central rays (`infer_gaussians` does this), not from a fit over all rays.
-* Colours of the Gaussians are the input pixels; the model is trained for geometry, not appearance.
 
 ## License
 
