@@ -1,4 +1,41 @@
-# MapSplat: Feed-Forward Geometry Beyond Visible Surfaces
+<div align="center">
+<h1>MapSplat: Feed-Forward Geometry<br>Beyond Visible Surfaces</h1>
+
+<a href="https://arxiv.org/abs/2612.25145"><img src="https://img.shields.io/badge/arXiv-2612.25145-b31b1b" alt="arXiv"></a>
+<a href="https://meharkhurana03.github.io/mapsplat/"><img src="https://img.shields.io/badge/Project_Page-MapSplat-2ea44f" alt="Project page"></a>
+<a href="https://huggingface.co/mehark/mapsplat"><img src="https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Checkpoints-ffc107" alt="Checkpoints on Hugging Face"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/Code_License-Apache_2.0-blue" alt="Code license: Apache 2.0"></a>
+<br>
+<br>
+<strong>
+Mehar Khurana<sup>1</sup>&nbsp;&nbsp;
+Nikhil Keetha<sup>1</sup>&nbsp;&nbsp;
+Khiem Vuong<sup>1</sup>&nbsp;&nbsp;
+Marcel Schreiber<sup>2</sup>&nbsp;&nbsp;
+Tarasha Khurana<sup>1*</sup>&nbsp;&nbsp;
+Deva Ramanan<sup>1</sup>
+</strong>
+<br>
+<sup>1</sup>Carnegie Mellon University&nbsp;&nbsp;&nbsp;<sup>2</sup>Robert Bosch GmbH, Corporate Research
+<br>
+<sub><sup>*</sup>Work done while at Carnegie Mellon University</sub>
+<br>
+<br>
+<strong>3DV 2027</strong>
+</div>
+
+<br>
+
+<p align="center">
+  <img src="assets/mapsplat_comparison.webp" width="100%" alt="Depth rendered along a moving camera for AnySplat, ZipSplat, ReSplat, MapAnything-V1.1 and MapSplat from the same 4 unposed input views">
+</p>
+
+<p align="center"><em>
+Depth rendered along a moving camera from the predictions of AnySplat, ZipSplat, ReSplat,
+MapAnything-V1.1 and MapSplat for the same 4 unposed input views, scale-aligned to the ground truth
+(TartanAirV2 supermarket, ETH3D office, TartanAirV2 desert gas station). Black marks pixels where
+nothing is rendered.
+</em></p>
 
 MapSplat extends the feed-forward multi-view geometry model
 [MapAnything](https://github.com/facebookresearch/map-anything) with a Gaussian head and trains it
@@ -8,12 +45,76 @@ depth maps are supervised. Consequently, the model predicts geometry beyond the 
 visible in the input images, while the image encoder and the multi-view transformer of MapAnything
 stay frozen.
 
-**Paper** (arXiv, to appear) · **Project page** https://meharkhurana03.github.io/mapsplat/ ·
+**Paper** [arXiv:2612.25145](https://arxiv.org/abs/2612.25145) (3DV 2027) ·
+**Project page** https://meharkhurana03.github.io/mapsplat/ ·
 **Weights** https://huggingface.co/mehark/mapsplat
+
+## Geometry from feed-forward Gaussian splatting
+
+Feed-forward Gaussian splatting methods render images at novel views, yet supervising those renders
+with RGB leaves their geometry poor. Table 1 of the paper evaluates depth at 4 held-out views, given 4
+input views, after median scale alignment. It splits the pixels of the held-out views into covisible
+pixels, whose ground-truth 3D point projects into at least one input image, and non-covisible pixels,
+whose point projects into none of them. The metrics are abs_rel, the mean of |d − d\*| / d\* over the
+pixels (d: rendered depth, d\*: ground-truth depth), and inlier@1.03, the percentage of pixels with
+max(d / d\*, d\* / d) < 1.03.
+
+* On covisible pixels, every feed-forward Gaussian splatting method in Table 1 has a higher average
+  abs_rel than MapAnything-V1.1 (0.19 to 0.51 against 0.13). For example, AnySplat has a higher error
+  than VGGT, its backbone (0.30 against 0.19). DepthSplat and ZipSplat, which add depth rendering
+  losses to the RGB loss, also have higher errors (0.23 and 0.32). MapSplat matches or improves its
+  backbone's error on covisible pixels (0.11 against 0.13 on average).
+* On non-covisible pixels, MapSplat has an average abs_rel of 0.37 against 0.95 for MapAnything-V1.1
+  (61% lower) and an inlier@1.03 of 22.5% against 0.9%. ReSplat and ZipSplat come close to MapSplat
+  in average abs_rel (0.40 and 0.41), but no feed-forward Gaussian splatting method exceeds an
+  inlier@1.03 of 8.8%. On ETH3D, ReSplat (0.32) and YoNoSplat (0.40) have a lower abs_rel on these
+  pixels than MapSplat, which retains the highest inlier@1.03 there.
+
+<details>
+<summary>Table 1, average over ScanNet++V2, TartanAirV2 and ETH3D (abs_rel ↓ / inlier@1.03 % ↑)</summary>
+
+| Method | Covisible | Non-covisible |
+|---|---|---|
+| *Geometry predictors* | | |
+| VGGT | 0.19 / 32.8 | 0.97 / 1.0 |
+| Depth Anything 3 | 0.47 / 12.2 | 0.88 / 2.0 |
+| Depth Anything 3 (nested) | 0.50 / 12.3 | 0.89 / 1.9 |
+| Nova3R\* | 0.59 / 2.7 | 0.80 / 1.2 |
+| MapAnything-V1.1 | 0.13 / **44.5** | 0.95 / 0.9 |
+| *Feed-forward Gaussian splatting, RGB loss* | | |
+| AnySplat | 0.30 / 12.9 | 0.85 / 1.6 |
+| NoPoSplat\* | 0.41 / 9.3 | 0.50 / 4.6 |
+| YoNoSplat | 0.32 / 12.8 | 0.62 / 4.2 |
+| ReSplat | 0.19 / 22.6 | 0.40 / 8.8 |
+| TokenGS | 0.40 / 9.9 | 0.74 / 3.9 |
+| GlobalSplat | 0.37 / 6.9 | 0.70 / 2.5 |
+| C3G | 0.51 / 4.0 | 0.63 / 1.9 |
+| *Feed-forward Gaussian splatting, RGB and depth losses* | | |
+| DepthSplat | 0.23 / 19.9 | 0.73 / 2.7 |
+| ZipSplat | 0.32 / 14.0 | 0.41 / 8.3 |
+| **MapSplat** | **0.11** / 43.7 | **0.37** / **22.5** |
+
+\* uses 2 input views. Per-dataset values are in the paper.
+</details>
+
+<p align="center">
+  <img src="assets/mapsplat_heldout_view.png" width="100%" alt="One held-out view of TartanAirV2 supermarket with ground-truth depth and the depth of five methods">
+</p>
+
+<p align="center"><em>
+One held-out view of TartanAirV2 supermarket. Pink marks the pixels whose ground-truth 3D point
+projects into none of the 4 input images. The numbers under each method are its Table 1 averages on
+non-covisible pixels over the three datasets, not values of this view.
+</em></p>
 
 This repository is MapAnything (commit `b9e220c`, version 1.1.4) followed by the commits that add
 MapSplat. Everything in MapAnything works as before; its documentation is in
 [README_MAPANYTHING.md](README_MAPANYTHING.md). What MapSplat adds is listed [below](#what-mapsplat-adds).
+
+**Contents:** [Installation](#installation) · [Quick start](#quick-start) · [Weights](#weights) ·
+[Reproducing the paper](#reproducing-the-paper-table-1) · [Training](#training) ·
+[What MapSplat adds](#what-mapsplat-adds) · [Known limitations](#known-limitations) ·
+[License](#license) · [Citation](#citation)
 
 ## Installation
 
@@ -151,10 +252,14 @@ MapSplat weights are licensed under CC BY-NC 4.0. Check the licenses of the data
 
 ```bibtex
 @article{khurana2026mapsplat,
-  title   = {MapSplat: Feed-Forward Geometry Beyond Visible Surfaces},
-  author  = {Khurana, Mehar and Keetha, Nikhil and Vuong, Khiem and Schreiber, Marcel and Khurana, Tarasha and Ramanan, Deva},
-  journal = {arXiv},
-  year    = {2026}
+  title         = {MapSplat: Feed-Forward Geometry Beyond Visible Surfaces},
+  author        = {Khurana, Mehar and Keetha, Nikhil and Vuong, Khiem and Schreiber, Marcel and Khurana, Tarasha and Ramanan, Deva},
+  journal       = {arXiv preprint arXiv:2612.25145},
+  eprint        = {2612.25145},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CV},
+  year          = {2026},
+  note          = {Accepted to 3DV 2027}
 }
 ```
 
