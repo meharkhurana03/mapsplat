@@ -27,14 +27,18 @@ Deva Ramanan<sup>1</sup>
 <br>
 
 <p align="center">
-  <img src="assets/mapsplat_comparison.webp" width="100%" alt="Depth rendered along a moving camera for AnySplat, ZipSplat, ReSplat, MapAnything-V1.1 and MapSplat from the same 4 unposed input views">
+  <a href="https://meharkhurana03.github.io/mapsplat/"><img src="assets/mapsplat_teaser.webp" width="100%" alt="A divider compares the depth rendered by MapSplat and by MapAnything-V1.1 along a camera path on a ScanNet++ v2 scene from 4 input views, followed by the ground truth. Then the title Key Insight: Supervise rendered Gaussians using depth maps from input and novel views, with the depth rendered from the predicted Gaussians of an office scene, three green input cameras and two red novel cameras"></a>
+</p>
+
+<p align="center">
+  <img src="assets/mapsplat_2.5d_2.6d_3d.png" width="88%" alt="Three depth images of the same scene, labelled 2.5D, 2.6D and 3D">
 </p>
 
 <p align="center"><em>
-Depth rendered along a moving camera from the predictions of AnySplat, ZipSplat, ReSplat,
-MapAnything-V1.1 and MapSplat for the same 4 unposed input views, scale-aligned to the ground truth
-(TartanAirV2 supermarket, ETH3D office, TartanAirV2 desert gas station). Black marks pixels where
-nothing is rendered.
+Top: depth rendered by MapSplat and MapAnything-V1.1 on a ScanNet++ v2 scene; then MapSplat renders its
+predicted Gaussians into depth maps at the input cameras (green) and at novel cameras (red) and supervises
+them with ground-truth depth. Bottom: 2.5D: surfaces visible in the input views. 2.6D: also parts of the
+scene that the input views do not show. 3D: the complete geometry.
 </em></p>
 
 MapSplat extends the feed-forward multi-view geometry model
@@ -96,16 +100,6 @@ max(d / d\*, d\* / d) < 1.03.
 
 \* uses 2 input views. Per-dataset values are in the paper.
 </details>
-
-<p align="center">
-  <img src="assets/mapsplat_heldout_view.png" width="100%" alt="One held-out view of TartanAirV2 supermarket with ground-truth depth and the depth of five methods">
-</p>
-
-<p align="center"><em>
-One held-out view of TartanAirV2 supermarket. Pink marks the pixels whose ground-truth 3D point
-projects into none of the 4 input images. The numbers under each method are its Table 1 averages on
-non-covisible pixels over the three datasets, not values of this view.
-</em></p>
 
 This repository is MapAnything (commit `b9e220c`, version 1.1.4) followed by the commits that add
 MapSplat. Everything in MapAnything works as before; its documentation is in
