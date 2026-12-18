@@ -225,6 +225,8 @@ MapSplat weights are licensed under CC BY-NC 4.0. Check the licenses of the data
 
 ## Citation
 
+If you find MapSplat useful, please consider citing:
+
 ```bibtex
 @article{khurana2026mapsplat,
   title         = {MapSplat: Feed-Forward Geometry Beyond Visible Surfaces},
@@ -238,4 +240,8 @@ MapSplat weights are licensed under CC BY-NC 4.0. Check the licenses of the data
 }
 ```
 
-MapSplat builds on [MapAnything](https://github.com/facebookresearch/map-anything); please cite it as well.
+## Acknowledgements
+
+MapSplat builds on [MapAnything](https://github.com/facebookresearch/map-anything), and this repository
+is based on its code. The Gaussians are rasterized with [gsplat](https://github.com/nerfstudio-project/gsplat).
+We thank the authors of both projects for releasing their code.
